@@ -4,7 +4,9 @@ import { resolve } from "node:path"
 import { spawnSync } from "node:child_process"
 import { fileURLToPath } from "node:url"
 
-const PLACEHOLDER_PREFIX = "REPLACE_WITH_"
+// The release input names Outfits' dependencies (repository, source paths, inputs) and commits none of their
+// commits: the builder resolves RedLeaf (the one checkout for Leaf.Sdk and the ReleaseTool) and redbamboo-packages,
+// passes them as --redleaf-commit and --redbamboo-commit, and they are checked against the checkouts and recorded here.
 const INPUT_KEYS = ["build", "classification", "compatibility", "dependencies", "identity", "inputType", "locks", "redbamboo", "redleaf", "runtimeRequirements", "schemaVersion", "targetPlatform", "toolchain"]
 
 function fail(message) { throw new Error(message) }
@@ -65,19 +67,19 @@ function cleanOutfitsGit(root, input, manifest, packageJson) {
 }
 
 export function validateInput(input, manifest, packageJson) {
+  if (input && ((input.redleaf && "commit" in input.redleaf) || (input.redbamboo && "commit" in input.redbamboo))) {
+    fail("Dependency commits are builder inputs (--redleaf-commit, --redbamboo-commit); release/producer-input.v1.json must not commit them.")
+  }
   exactKeys(input, INPUT_KEYS, "producer input")
   exactKeys(input.identity, ["id", "version"], "identity")
   exactKeys(input.compatibility, ["kernelApi"], "compatibility")
   exactKeys(input.toolchain, ["dotnetSdk", "msbuild", "node", "pnpm"], "toolchain")
-  exactKeys(input.redleaf, ["commit", "leafSdkPath", "repository"], "redleaf")
-  exactKeys(input.redbamboo, ["commit", "inputs", "lockPath", "repository"], "redbamboo")
+  exactKeys(input.redleaf, ["leafSdkPath", "repository"], "redleaf")
+  exactKeys(input.redbamboo, ["inputs", "lockPath", "repository"], "redbamboo")
   exactKeys(input.build, ["backendProject", "frontendDirectory"], "build")
   exactKeys(input.targetPlatform, ["architecture", "operatingSystem"], "targetPlatform")
   if (input.schemaVersion !== 1 || input.inputType !== "outfits-extension-release-producer-input") fail("Unsupported producer input.")
   if (input.classification !== "optional") fail("Outfits must be classified optional.")
-  if (input.redleaf.commit.startsWith(PLACEHOLDER_PREFIX)) fail("RedLeaf release-tool commit pin is unresolved; publication is blocked.")
-  exactCommit(input.redleaf.commit, "RedLeaf release-tool pin")
-  exactCommit(input.redbamboo.commit, "RedBamboo pin")
   if (input.redleaf.repository !== "RedBamboo-Interactive/redleaf" || input.redleaf.leafSdkPath !== "src/Leaf.Sdk") fail("RedLeaf Leaf.Sdk source is invalid.")
   if (input.redbamboo.repository !== "RedBamboo-Interactive/redbamboo-packages" || input.redbamboo.lockPath !== "pnpm-lock.yaml") fail("RedBamboo source is invalid.")
   if (manifest.id !== input.identity.id || manifest.version !== input.identity.version || manifest.kernelApi !== input.compatibility.kernelApi || !manifest.backend || !manifest.frontend) fail("plugin.json identity, compatibility, or extension layout drifted.")
@@ -103,6 +105,17 @@ export function validateInput(input, manifest, packageJson) {
   if (!Array.isArray(input.dependencies) || input.dependencies.length !== 0 || !Array.isArray(input.runtimeRequirements) || input.runtimeRequirements.length !== 0) fail("Outfits currently has no extension dependencies or runtime requirements.")
 }
 
+// The builder-supplied dependency commits, each the exact HEAD of the checkout it names: Leaf.Sdk and the
+// ReleaseTool both come from the one RedLeaf checkout at the supplied RedLeaf commit.
+export function checkDependencyCommits(supplied, checkouts) {
+  exactCommit(supplied.redleaf, "--redleaf-commit")
+  exactCommit(supplied.redbamboo, "--redbamboo-commit")
+  for (const [label, actual, expected] of [
+    ["RedLeaf", checkouts.redleaf, supplied.redleaf],
+    ["RedBamboo", checkouts.redbamboo, supplied.redbamboo],
+  ]) if (actual !== expected) fail(`The ${label} checkout is at ${actual}, but the builder supplied ${expected}.`)
+}
+
 export function buildMetadata(input, source) {
   return {
     schemaVersion: 1,
@@ -113,11 +126,11 @@ export function buildMetadata(input, source) {
     buildId: `source-${source.outfitsCommit}`,
     builtAt: source.builtAt,
     repository: { id: input.identity.id, repositoryUrl: source.outfitsUrl, commit: source.outfitsCommit },
-    toolchain: { ...input.toolchain, releaseTool: input.redleaf.commit },
+    toolchain: { ...input.toolchain, releaseTool: source.redleafCommit },
     build: input.build,
     buildInputs: [
-      { id: "leaf-sdk", repositoryUrl: source.redleafUrl, commit: input.redleaf.commit, sourcePath: input.redleaf.leafSdkPath },
-      ...input.redbamboo.inputs.map((item) => ({ id: item.id, repositoryUrl: source.redbambooUrl, commit: input.redbamboo.commit, sourcePath: item.sourcePath })),
+      { id: "leaf-sdk", repositoryUrl: source.redleafUrl, commit: source.redleafCommit, sourcePath: input.redleaf.leafSdkPath },
+      ...input.redbamboo.inputs.map((item) => ({ id: item.id, repositoryUrl: source.redbambooUrl, commit: source.redbambooCommit, sourcePath: item.sourcePath })),
     ].sort((a, b) => a.id.localeCompare(b.id)),
     dependencyLocks: input.locks.map(({ id, ecosystem, path }) => ({ id, ecosystem, path })).sort((a, b) => a.path.localeCompare(b.path)),
     sboms: [],
@@ -161,7 +174,11 @@ function collect(get) {
   const expectedOutfitsCommit = get("source-commit")
   exactCommit(expectedOutfitsCommit, "Outfits source commit")
   if (outfitsCommit !== expectedOutfitsCommit) fail("Outfits checkout does not match the called workflow commit.")
-  if (git(redbamboo, "rev-parse", "HEAD") !== input.redbamboo.commit || git(redleaf, "rev-parse", "HEAD") !== input.redleaf.commit) fail("A checkout does not match its immutable producer pin.")
+  const supplied = { redleaf: get("redleaf-commit"), redbamboo: get("redbamboo-commit") }
+  checkDependencyCommits(supplied, {
+    redleaf: git(redleaf, "rev-parse", "HEAD"),
+    redbamboo: git(redbamboo, "rev-parse", "HEAD"),
+  })
   git(redleaf, "cat-file", "-e", `HEAD:${input.redleaf.leafSdkPath}`)
   for (const item of input.redbamboo.inputs) git(redbamboo, "cat-file", "-e", `HEAD:${item.sourcePath}`)
   const sourceEpoch = get("source-date-epoch")
@@ -170,7 +187,7 @@ function collect(get) {
   for (const [name, value] of Object.entries(input.toolchain)) if (actual[name] !== value) fail(`Expected ${name} ${value}, got ${actual[name]}.`)
   const lockFiles = Object.fromEntries(input.locks.map((item) => [item.id, resolve(item.id === "redbamboo-pnpm-lock" ? redbamboo : repository, item.id === "redbamboo-pnpm-lock" ? input.redbamboo.lockPath : item.path)]))
   for (const [id, path] of Object.entries(lockFiles)) if (!statSync(path).isFile()) fail(`Lock '${id}' is missing.`)
-  return { input, manifest, metadata: buildMetadata(input, { outfitsCommit, outfitsUrl: git(repository, "config", "--get", "remote.origin.url"), redbambooUrl: git(redbamboo, "config", "--get", "remote.origin.url"), redleafUrl: git(redleaf, "config", "--get", "remote.origin.url"), builtAt: new Date(Number(sourceEpoch) * 1000).toISOString() }), lockFiles }
+  return { input, manifest, metadata: buildMetadata(input, { outfitsCommit, outfitsUrl: git(repository, "config", "--get", "remote.origin.url"), redbambooUrl: git(redbamboo, "config", "--get", "remote.origin.url"), redleafUrl: git(redleaf, "config", "--get", "remote.origin.url"), redleafCommit: supplied.redleaf, redbambooCommit: supplied.redbamboo, builtAt: new Date(Number(sourceEpoch) * 1000).toISOString() }), lockFiles }
 }
 
 function main() {

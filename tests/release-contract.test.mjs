@@ -1,9 +1,9 @@
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
-import { readFileSync, readdirSync, statSync } from "node:fs"
+import { readFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import test from "node:test"
-import { buildMetadata, canonical, detectPnpmVersion, hashFile, validateExactVersionOverride, validateInput } from "../scripts/release/metadata.mjs"
+import { buildMetadata, canonical, checkDependencyCommits, detectPnpmVersion, hashFile, validateExactVersionOverride, validateInput } from "../scripts/release/metadata.mjs"
 
 const root = resolve(import.meta.dirname, "..")
 const readText = (path) => readFileSync(join(root, path), "utf8").replaceAll("\r\n", "\n")
@@ -18,7 +18,6 @@ test("cross-repository bridge retains the scoped producer token", () => {
   assert.match(workflow, /GH_TOKEN: \$\{\{ secrets\.CROSS_REPO_TOKEN \|\| github\.token \}\}/)
   assert.doesNotMatch(workflow, /GH_TOKEN: \$\{\{ github\.token \}\}/)
 })
-const centralRedLeafCommit = "21e6fd393196fbe2179293ff3f05cb3501ebeaed"
 const validProducer = () => structuredClone(producer)
 
 test("automated version overrides can change only the three version fields", () => {
@@ -81,17 +80,16 @@ test("outfit browser uses the shared composed dialog language", () => {
   assert.match(plugin, /<OutfitBrowser[\s\S]*open=\{open\}/)
 })
 
-test("generic extension inputs are only Leaf.Sdk, ui, utility, and normal locks", () => {
+test("generic extension inputs are only Leaf.Sdk, ui, utility, and normal locks, never their commits", () => {
   const backend = readText(producer.build.backendProject)
   assert.deepEqual(producer.redleaf, {
     repository: "RedBamboo-Interactive/redleaf",
-    commit: centralRedLeafCommit,
     leafSdkPath: "src/Leaf.Sdk",
   })
   assert.match(backend, /PackageReference Include="Leaf\.Sdk"/)
   assert.match(backend, /<RestorePackagesWithLockFile>true<\/RestorePackagesWithLockFile>/)
   assert.doesNotMatch(backend, /AppHost/)
-  assert.match(producer.redbamboo.commit, /^[0-9a-f]{40}$/)
+  assert.deepEqual(Object.keys(producer.redbamboo).sort(), ["inputs", "lockPath", "repository"])
   assert.deepEqual(producer.redbamboo.inputs.map(({ id, name, sourcePath }) => ({ id, name, sourcePath })), [
     { id: "redbamboo-ui", name: "@redbamboo/ui", sourcePath: "packages/ui" },
     { id: "redbamboo-utility", name: "@redbamboo/utility", sourcePath: "packages/utility" },
@@ -117,7 +115,7 @@ test("lock evidence hashes actual normal lockfile bytes", () => {
 })
 
 test("metadata is deterministic and channel-neutral", () => {
-  const source = { outfitsCommit: "b".repeat(40), outfitsUrl: "https://github.com/RedBamboo-Interactive/outfits", redbambooUrl: "https://github.com/RedBamboo-Interactive/redbamboo-packages", redleafUrl: "https://github.com/RedBamboo-Interactive/redleaf", builtAt: "2026-08-01T19:18:41.000Z" }
+  const source = { outfitsCommit: "b".repeat(40), outfitsUrl: "https://github.com/RedBamboo-Interactive/outfits", redbambooUrl: "https://github.com/RedBamboo-Interactive/redbamboo-packages", redleafUrl: "https://github.com/RedBamboo-Interactive/redleaf", redleafCommit: "1".repeat(40), redbambooCommit: "2".repeat(40), builtAt: "2026-08-01T19:18:41.000Z" }
   const first = canonical(buildMetadata(validProducer(), source))
   assert.equal(first, canonical(buildMetadata(validProducer(), source)))
   assert.doesNotMatch(first, /stable|nightly|channel|run_id|run_attempt/i)
@@ -126,23 +124,46 @@ test("metadata is deterministic and channel-neutral", () => {
   assert.equal(metadata.build.frontendDirectory, producer.build.frontendDirectory)
   assert.deepEqual(metadata.sboms, [])
   assert.deepEqual(metadata.buildInputs.map((item) => item.id), ["leaf-sdk", "redbamboo-ui", "redbamboo-utility"])
+  // The builder-supplied commits are recorded exactly where the signed record and announcements read them.
+  assert.equal(metadata.toolchain.releaseTool, "1".repeat(40))
+  assert.deepEqual(metadata.buildInputs.map((item) => item.commit), ["1".repeat(40), "2".repeat(40), "2".repeat(40)])
 })
 
-test("an unresolved RedLeaf tool and Leaf.Sdk pin fails closed and none is checked in", () => {
-  const placeholder = ["REPLACE", "WITH", "REDLEAF", "RELEASE", "TOOL", "COMMIT"].join("_")
-  const unresolved = { ...validProducer(), redleaf: { ...producer.redleaf, commit: placeholder } }
-  assert.throws(() => validateInput(unresolved, manifest, packageJson), /publication is blocked/)
-  let count = 0
-  const walk = (directory) => {
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
-      if ([".git", "node_modules", "dist", "artifacts", "bin", "obj"].includes(entry.name)) continue
-      const path = join(directory, entry.name)
-      if (entry.isDirectory()) walk(path)
-      else if (statSync(path).size < 1_000_000) count += readFileSync(path, "utf8").split(placeholder).length - 1
-    }
+test("a committed dependency commit fails closed before release output", () => {
+  const pinned = [
+    { ...validProducer(), redleaf: { ...producer.redleaf, commit: "1".repeat(40) } },
+    { ...validProducer(), redbamboo: { ...producer.redbamboo, commit: "2".repeat(40) } },
+  ]
+  for (const input of pinned) assert.throws(() => validateInput(input, manifest, packageJson), /builder inputs/)
+})
+
+test("the builder-supplied commits must be exact and name the checkouts that were built", () => {
+  const redleaf = "1".repeat(40)
+  const redbamboo = "2".repeat(40)
+  const checkouts = { redleaf, redbamboo }
+  assert.doesNotThrow(() => checkDependencyCommits({ redleaf, redbamboo }, checkouts))
+  assert.throws(() => checkDependencyCommits({ redleaf: "1".repeat(7), redbamboo }, checkouts), /--redleaf-commit must be one full lowercase commit SHA/)
+  assert.throws(() => checkDependencyCommits({ redleaf, redbamboo: "A".repeat(40) }, checkouts), /--redbamboo-commit must be one full lowercase commit SHA/)
+  assert.throws(() => checkDependencyCommits({ redleaf, redbamboo }, { ...checkouts, redleaf: "3".repeat(40) }), /RedLeaf checkout is at 3{40}, but the builder supplied 1{40}/)
+  assert.throws(() => checkDependencyCommits({ redleaf, redbamboo }, { ...checkouts, redbamboo: "3".repeat(40) }), /RedBamboo checkout/)
+})
+
+test("release production builds against RedLeaf and RedBamboo main resolved at dispatch and recorded", () => {
+  const workflow = readText(".github/workflows/release-candidate.yml")
+  const candidate = workflow.slice(workflow.indexOf("  candidate:"), workflow.indexOf("  bridge:"))
+  assert.doesNotMatch(workflow, /redleaf\.commit|redbamboo\.commit|producer pin|steps\.pins/)
+  assert.match(candidate, /repository: RedBamboo-Interactive\/redbamboo-packages\n\s+ref: main\n\s+path: redbamboo-packages\n/)
+  assert.match(candidate, /repository: RedBamboo-Interactive\/redleaf\n\s+ref: main\n\s+path: redleaf\n/)
+  assert.match(candidate, /\$redleaf = \(git -C redleaf rev-parse HEAD\)\.Trim\(\)/)
+  assert.match(candidate, /\$redbamboo = \(git -C redbamboo-packages rev-parse HEAD\)\.Trim\(\)/)
+  assert.match(candidate, /GITHUB_STEP_SUMMARY/)
+  // Both metadata modes receive the resolved commits, through the environment rather than an expression.
+  for (const mode of ["generate", "validate"]) {
+    const step = candidate.slice(candidate.indexOf(`node scripts/release/metadata.mjs ${mode}`))
+    assert.match(step.slice(0, step.indexOf("throw")), /--redleaf-commit \$env:REDLEAF_COMMIT `\n\s+--redbamboo-commit \$env:REDBAMBOO_COMMIT `/)
   }
-  walk(root)
-  assert.equal(count, 0)
+  assert.equal((candidate.match(/REDLEAF_COMMIT: \$\{\{ steps\.dependencies\.outputs\.redleaf \}\}/g) ?? []).length, 2)
+  assert.equal((candidate.match(/REDBAMBOO_COMMIT: \$\{\{ steps\.dependencies\.outputs\.redbamboo \}\}/g) ?? []).length, 2)
 })
 
 test("workflow pins actions, checks the immutable workflow revision, and invokes channel-neutral ingestion once", () => {
@@ -224,7 +245,7 @@ test("unsigned handoff uses the quota-independent exact-cache bridge", () => {
   const save = workflow.indexOf("actions/cache/save@")
   const bridge = workflow.indexOf("\n  bridge:")
   assert.ok(save > 0 && bridge > save)
-  for (const path of ["outfits/artifacts/outfits-${{ steps.pins.outputs.version }}.leafpkg", "outfits/artifacts/outfits-candidate.unsigned.json", "outfits/artifacts/outfits-signature-input.json"]) assert.match(workflow, new RegExp(path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")))
+  for (const path of ["outfits/artifacts/outfits-${{ steps.producer.outputs.version }}.leafpkg", "outfits/artifacts/outfits-candidate.unsigned.json", "outfits/artifacts/outfits-signature-input.json"]) assert.match(workflow, new RegExp(path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")))
   assert.match(workflow, /actions\/cache\/save@[a-f0-9]{40}/)
   assert.match(workflow, /actions\/cache\/restore@[a-f0-9]{40}/)
   assert.match(workflow, /fail-on-cache-miss: true/)

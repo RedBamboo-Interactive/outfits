@@ -66,8 +66,14 @@ The automation entity, schedule, history, and all outfit entities stay intact.
 The developer packer remains `./build-leafpkg.ps1`. Release CI builds one
 channel-neutral `.leafpkg` and hands its verified unsigned candidate to the
 suite publication flow; it does not sign, publish, or choose a channel here.
-The release producer pins both RedLeaf's ReleaseTool and the `Leaf.Sdk` source
-to audited commit `2e943a9a7e813732f31558338d7b54238100ebb9`.
+The release producer input names RedLeaf (the ReleaseTool and the `Leaf.Sdk`
+source, one checkout) and the shared redbamboo-packages inputs, but commits no
+dependency commit. Release Manager passes the RedLeaf and redbamboo-packages
+`main` commits it resolved for the Nightly; the fallback workflow resolves both
+`main` branches at dispatch and writes them to the step summary.
+`scripts/release/metadata.mjs` takes them as `--redleaf-commit` and
+`--redbamboo-commit`, checks each against its checkout, and records them in the
+release metadata.
 
 ## Rules that will save you a debugging afternoon
 
