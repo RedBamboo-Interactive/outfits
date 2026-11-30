@@ -29,6 +29,14 @@ interface OutfitPage {
   nsfwCount: number
 }
 
+interface OutfitReadiness {
+  requirements: {
+    id: string
+    status: "met" | "unmet" | "unknown"
+    evidence?: string
+  }[]
+}
+
 interface Props {
   open: boolean
   onClose: () => void
@@ -69,6 +77,7 @@ export function OutfitBrowser({ open, onClose, discussionId, agentId }: Props) {
   const [selecting, setSelecting] = useState<string | null>(null)
   const [showNsfw, setShowNsfw] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [generationStatus, setGenerationStatus] = useState<string | null>(null)
   // State, not a ref: the sentinel unmounts while loading and on every close,
   // so the observer must follow the element itself, not just hasMore.
   const [sentinel, setSentinel] = useState<HTMLDivElement | null>(null)
@@ -105,6 +114,29 @@ export function OutfitBrowser({ open, onClose, discussionId, agentId }: Props) {
       .finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
   }, [fetchPage, open])
+
+  useEffect(() => {
+    if (!open) return
+    const request = new AbortController()
+    setGenerationStatus(null)
+    apiFetch<OutfitReadiness>("/api/extensions/outfits/readiness", { signal: request.signal })
+      .then(({ requirements }) => {
+        if (request.signal.aborted) return
+        const provider = requirements.find(({ id }) => id === "comfyui")
+        if (provider?.status === "unmet") {
+          const detail = provider.evidence || "Check the ComfyUI provider in Settings > Extensions."
+          setGenerationStatus(detail === "Not installed"
+            ? "New outfits need ComfyUI, which isn’t installed on this Leaf."
+            : `New outfits need ComfyUI. ${detail}`)
+        } else if (provider?.status !== "met") {
+          setGenerationStatus("ComfyUI readiness is unknown.")
+        }
+      })
+      .catch(() => {
+        if (!request.signal.aborted) setGenerationStatus("ComfyUI readiness is unknown.")
+      })
+    return () => request.abort()
+  }, [open])
 
   const loadMoreRef = useRef<() => void>(() => {})
   loadMoreRef.current = async () => {
@@ -190,6 +222,9 @@ export function OutfitBrowser({ open, onClose, discussionId, agentId }: Props) {
           </div>
         </DialogHeader>
         <div className="-mx-5 -mb-5 min-h-0 overflow-y-auto border-t border-foreground-a10 px-5 pb-5 pt-4">
+          {generationStatus && (
+            <p className="mb-3 text-xs text-text-muted" role="status">{generationStatus}</p>
+          )}
           {error && (
             <div className="mb-3 rounded-lg bg-red-500/10 px-3 py-2 text-xs text-red-400" role="alert">
               {error}

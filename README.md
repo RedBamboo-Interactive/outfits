@@ -12,6 +12,10 @@ Nova. Existing outfit entities and the selected `agent.outfit` reference are
 never recreated or cleared, so the current avatar remains stable and enabling
 the extension again restores the same history and selection.
 
+## Linux and image generation
+
+Install Outfits from Settings > Extensions. Saved outfits and the base avatar work on Linux and Windows. The picker and the extension’s readiness page show the ComfyUI status for creating new looks. History and selection are available while generation is unavailable.
+
 ## Layout
 
 ```text

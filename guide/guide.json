@@ -28,8 +28,8 @@
       "id": "comfyui",
       "kind": "extension",
       "label": "ComfyUI (to make new looks)",
-      "detail": "Optional. Only needed if you want your Agent to generate new outfit pictures.",
-      "check": "extension:provider-comfyui"
+      "detail": "Optional. Browse and select saved looks on Linux or Windows. New looks need a working ComfyUI image provider.",
+      "check": "provider:comfyui"
     }
   ],
   "setup": [
@@ -56,8 +56,8 @@
     {
       "id": "make-new",
       "title": "Make new looks (optional)",
-      "body": "Install the ComfyUI extension, then ask your Agent to create an outfit. The new look is saved in the history.",
-      "check": "extension:provider-comfyui"
+      "body": "When ComfyUI is set up and ready, ask your Agent to create an outfit. The new look is saved in the history.",
+      "check": "provider:comfyui"
     }
   ],
   "useCases": [
@@ -99,8 +99,8 @@
     {
       "id": "no-new-looks",
       "symptom": "My Agent cannot make new looks",
-      "fix": "New pictures need the ComfyUI extension installed and working. Install it, then ask again.",
-      "check": "extension:provider-comfyui"
+      "fix": "Check the ComfyUI provider in Settings > Extensions. You can browse and select saved looks while generation is unavailable.",
+      "check": "provider:comfyui"
     }
   ],
   "agent": {

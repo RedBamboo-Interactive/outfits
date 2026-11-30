@@ -17,7 +17,7 @@
     },
     "comfyui": {
       "label": "ComfyUI (pour créer de nouveaux looks)",
-      "detail": "Facultatif. Utile seulement si tu veux que ton Agent génère de nouvelles images de tenues."
+      "detail": "Facultatif. Tu peux parcourir et choisir tes looks sous Linux ou Windows. Les nouveaux looks demandent un fournisseur ComfyUI en état de marche."
     }
   },
   "setup": {
@@ -35,7 +35,7 @@
     },
     "make-new": {
       "title": "Crée de nouveaux looks (facultatif)",
-      "body": "Installe l'extension ComfyUI, puis demande à ton Agent de créer une tenue. Le nouveau look est ajouté à l'historique."
+      "body": "Quand ComfyUI est configuré et prêt, demande à ton Agent de créer une tenue. Le nouveau look est ajouté à l'historique."
     }
   },
   "useCases": {
@@ -70,7 +70,7 @@
     },
     "no-new-looks": {
       "symptom": "Mon Agent n'arrive pas à créer de nouveaux looks",
-      "fix": "Les nouvelles images demandent l'extension ComfyUI, installée et fonctionnelle. Installe-la, puis redemande."
+      "fix": "Vérifie le fournisseur ComfyUI dans Paramètres > Extensions. Tu peux parcourir et choisir tes looks enregistrés pendant que la génération est indisponible."
     }
   }
 }
