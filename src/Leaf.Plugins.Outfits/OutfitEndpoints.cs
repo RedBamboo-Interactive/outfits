@@ -146,16 +146,14 @@ internal static class OutfitEndpoints
         string? requested,
         CancellationToken ct)
     {
-        if (!string.IsNullOrWhiteSpace(requested))
+        if (Guid.TryParse(requested, out var id))
         {
-            var direct = Guid.TryParse(requested, out var id)
-                ? await entities.GetAsync(id, ct)
-                : await entities.GetBySlugAsync(requested, ct);
-            return direct?.TypeSlug == "agent" ? direct : null;
+            var entity = await entities.GetAsync(id, ct);
+            return entity?.TypeSlug == "agent" ? entity : null;
         }
 
-        var nova = await entities.GetBySlugAsync("nova", ct);
-        return nova?.TypeSlug == "agent" ? nova : null;
+        var slug = string.IsNullOrWhiteSpace(requested) ? "nova" : requested;
+        return await entities.GetBySlugAsync("agent", slug, ct);
     }
 
     private static async Task PostTimelineEventAsync(
